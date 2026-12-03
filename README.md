@@ -28,7 +28,9 @@ If you're comfortable grabbing links from [massgrave.dev](https://massgrave.dev)
 MassDesk pulls the Office catalog from Massgrave, allowing you to download the installers directly from the app. You can:
 
 - Pause and resume downloads
+- Choose which applications from the selected Office edition to install; the choices follow that edition's catalog, including its product ID and volume channel
 - Automatically mount `.img` files, launch Microsoft's own setup and remove temporary files once installation finishes
+- Use Microsoft's Office Deployment Tool for partial selections; the standard installer remains unchanged when all applications are selected
 - Detect existing Office installations, even those installed outside MassDesk
 - Manage Office (`Ohook`) and Windows (`HWID`) activation and check activation status without opening a terminal window
 

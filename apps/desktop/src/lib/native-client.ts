@@ -38,6 +38,13 @@ export function startDownload(
   });
 }
 
+export function saveDownloadSelection(
+  jobId: string,
+  selectedApps: string[],
+): Promise<DownloadJob> {
+  return invoke<DownloadJob>("save_download_selection", { jobId, selectedApps });
+}
+
 export function pauseDownload(jobId: string): Promise<DownloadJob> {
   return invoke<DownloadJob>("pause_download", { jobId });
 }

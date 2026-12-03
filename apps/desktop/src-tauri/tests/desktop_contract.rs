@@ -70,6 +70,7 @@ fn generated_renderer_types_match_the_rust_definitions() {
         },
         job_dir: "job-a".into(),
         file_name: "OfficeSetup.exe".into(),
+        selected_apps: None,
         phase: DownloadPhase::Downloading,
         downloaded_bytes: 4_294_967_297,
         total_bytes: None,
@@ -83,6 +84,10 @@ fn generated_renderer_types_match_the_rust_definitions() {
     let json = serde_json::to_value(job).unwrap();
     assert_eq!(json["downloadedBytes"], 4_294_967_297u64);
     assert!(json["totalBytes"].is_null());
+    let mut legacy_job = json.clone();
+    legacy_job.as_object_mut().unwrap().remove("selectedApps");
+    let legacy_job: DownloadJob = serde_json::from_value(legacy_job).unwrap();
+    assert!(legacy_job.selected_apps.is_none());
     let inventory = serde_json::to_value(Inventory::default()).unwrap();
     assert!(inventory["observedAt"].is_null());
 }

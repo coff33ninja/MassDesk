@@ -16,6 +16,7 @@ const APPROVED_PRODUCTION_HOSTS: &[&str] = &[
     "officecdn.microsoft.com",
     "officecdn.microsoft.com.edgesuite.net",
     "download.microsoft.com",
+    "www.microsoft.com",
 ];
 
 pub const WORKER_RUN: u8 = 0;
@@ -173,7 +174,16 @@ where
             }
         }
     };
-    execute_transfer_with_client(&client, policy, url, part_path, resume, control, on_meta, on_progress)
+    execute_transfer_with_client(
+        &client,
+        policy,
+        url,
+        part_path,
+        resume,
+        control,
+        on_meta,
+        on_progress,
+    )
 }
 
 pub fn execute_transfer_with_client<FMeta, FProgress>(

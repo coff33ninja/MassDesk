@@ -133,7 +133,22 @@
     "phaseRestartRequired": "Reinício necessário",
     "phaseCompleted": "Pronto a instalar",
     "phaseCancelled": "Cancelada",
-    "phaseFailed": "Falhou"
+    "phaseFailed": "Falhou",
+    "selectionTitle": "Escolher aplicações do Office",
+    "selectionDescription": "Seleciona as aplicações a instalar para {edition}. Todas estão selecionadas por defeito.",
+    "selectAll": "Selecionar todas",
+    "deselectAll": "Desmarcar todas",
+    "selectionSaving": "A guardar a seleção…",
+    "selectionContinue": "Continuar para instalar",
+    "selectionCancel": "Cancelar",
+    "selectionEmpty": "Seleciona pelo menos uma aplicação para continuar.",
+    "selectionUnavailable": "A lista de aplicações desta edição não está disponível no catálogo.",
+    "selectionInvalid": "As aplicações selecionadas não correspondem a esta edição. Atualiza o catálogo e tenta novamente.",
+    "selectionUnsupported": "Este instalador não consegue excluir {app}; seleciona todas as aplicações para continuar.",
+    "selectionUnsupportedEdition": "A seleção parcial não é suportada para {edition}. Seleciona todas as aplicações para continuar.",
+    "selectionExistingOffice": "A seleção parcial está desativada enquanto existir uma instalação do Office, para evitar alterações. Seleciona todas as aplicações para continuar com o instalador normal.",
+    "odtOfflineSourceUnavailable": "Esta imagem offline não contém os ficheiros necessários para uma instalação parcial. Liga-te à Microsoft ou seleciona todas as aplicações para usar o instalador normal da imagem.",
+    "odtUnavailable": "Não foi possível preparar a Ferramenta de Implementação do Office da Microsoft. Liga-te à Microsoft e tenta novamente, ou seleciona todas as aplicações para usar o instalador normal."
   },
   "activation": {
     "title": "Ativação",

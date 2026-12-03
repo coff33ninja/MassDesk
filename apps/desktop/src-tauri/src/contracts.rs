@@ -39,6 +39,8 @@ pub struct DownloadJob {
     pub catalog_revision: SourceRevision,
     pub job_dir: String,
     pub file_name: String,
+    #[serde(default)]
+    pub selected_apps: Option<Vec<String>>,
     pub phase: DownloadPhase,
     #[ts(type = "number")]
     pub downloaded_bytes: u64,

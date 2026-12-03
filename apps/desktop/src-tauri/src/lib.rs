@@ -334,6 +334,7 @@ pub fn run() {
             commands::refresh_catalog,
             commands::list_downloads,
             commands::start_download,
+            commands::save_download_selection,
             commands::pause_download,
             commands::resume_download,
             commands::restart_download,

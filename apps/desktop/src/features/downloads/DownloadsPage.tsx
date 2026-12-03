@@ -1,5 +1,5 @@
-import { memo, useMemo, useState } from "react"
-import { Link } from "react-router-dom"
+import { memo, useEffect, useMemo, useState } from "react"
+import { Link, useLocation, useNavigate } from "react-router-dom"
 import {
   ArrowClockwiseIcon,
   InfoIcon,
@@ -9,6 +9,7 @@ import {
   WarningCircleIcon,
   XIcon,
 } from "@phosphor-icons/react"
+import { toast } from "sonner"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -190,12 +191,14 @@ export default function DownloadsPage() {
   const {
     catalogView,
     jobs,
+    loading,
     downloadsError,
     pauseDownloadJob,
     resumeDownloadJob,
     restartDownloadJob,
     cancelDownloadJob,
     checkConflict,
+    saveDownloadSelectionJob,
     installDownloadJob,
     cleanupDownloads,
     openAppsSettings,
@@ -204,14 +207,49 @@ export default function DownloadsPage() {
     jobId: string
     conflict: InstallConflict
   } | null>(null)
+  const [selectionJobId, setSelectionJobId] = useState<string | null>(null)
+  const [selectedApps, setSelectedApps] = useState<string[]>([])
+  const [savingSelection, setSavingSelection] = useState(false)
 
   const snapshot = catalogView?.snapshot
+  const location = useLocation()
+  const navigate = useNavigate()
+  const routeState = location.state as { installJobId?: string } | null
   const visibleJobs = useMemo(
     () => jobs.filter((j) => j.phase !== "cancelled"),
     [jobs],
   )
 
-  const handleInstall = async (jobId: string) => {
+  const openSelection = (jobId: string) => {
+    const job = jobs.find((entry) => entry.id === jobId)
+    const edition = job ? snapshot?.editions[job.editionId] : undefined
+    if (!job || !edition || edition.included_apps.length === 0) {
+      toast.error(t("downloads.selectionUnavailable"))
+      return
+    }
+    setSelectedApps(job.selectedApps ?? edition.included_apps)
+    setSelectionJobId(jobId)
+  }
+
+  useEffect(() => {
+    if (!routeState?.installJobId || loading) return
+    openSelection(routeState.installJobId)
+    navigate(location.pathname, { replace: true, state: null })
+  }, [jobs, loading, location.pathname, navigate, routeState?.installJobId, snapshot])
+
+  const handleInstall = (jobId: string) => {
+    openSelection(jobId)
+  }
+
+  const handleSelectionSubmit = async () => {
+    if (!selectionJobId) return
+    setSavingSelection(true)
+    const saved = await saveDownloadSelectionJob(selectionJobId, selectedApps)
+    setSavingSelection(false)
+    if (!saved) return
+
+    const jobId = selectionJobId
+    setSelectionJobId(null)
     const conflict = await checkConflict(jobId)
     if (conflict) {
       setPendingConflict({ jobId, conflict })
@@ -219,9 +257,89 @@ export default function DownloadsPage() {
     }
     await installDownloadJob(jobId, false)
   }
+  const selectionEdition = selectionJobId
+    ? snapshot?.editions[jobs.find((job) => job.id === selectionJobId)?.editionId ?? ""]
+    : undefined
 
   return (
     <div className="page">
+      {selectionJobId && selectionEdition && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="app-selection-title"
+            className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-xl border bg-background p-6 shadow-xl"
+          >
+            <h2 id="app-selection-title" className="text-lg font-semibold">
+              {t("downloads.selectionTitle")}
+            </h2>
+            <p className="mt-2 text-sm text-muted-foreground">
+              {t("downloads.selectionDescription", { edition: selectionEdition.sku })}
+            </p>
+            <div className="my-4 flex gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setSelectedApps(selectionEdition.included_apps)}
+              >
+                {t("downloads.selectAll")}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={selectionEdition.included_apps.length === 1}
+                onClick={() => setSelectedApps([])}
+              >
+                {t("downloads.deselectAll")}
+              </Button>
+            </div>
+            <div className="max-h-72 space-y-2 overflow-y-auto">
+              {selectionEdition.included_apps.map((app) => (
+                <label key={app} className="flex items-center gap-3 rounded-md border p-3">
+                  <input
+                    type="checkbox"
+                    checked={selectedApps.includes(app)}
+                    disabled={selectionEdition.included_apps.length === 1}
+                    onChange={(event) =>
+                      setSelectedApps((current) =>
+                        event.target.checked
+                          ? [...current, app]
+                          : current.filter((entry) => entry !== app),
+                      )
+                    }
+                  />
+                  <span>{app}</span>
+                </label>
+              ))}
+            </div>
+            {selectedApps.length === 0 && (
+              <p className="mt-3 text-sm text-destructive">
+                {t("downloads.selectionEmpty")}
+              </p>
+            )}
+            <div className="mt-6 flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={savingSelection}
+                onClick={() => setSelectionJobId(null)}
+              >
+                {t("downloads.selectionCancel")}
+              </Button>
+              <Button
+                type="button"
+                disabled={savingSelection || selectedApps.length === 0}
+                onClick={handleSelectionSubmit}
+              >
+                {savingSelection ? t("downloads.selectionSaving") : t("downloads.selectionContinue")}
+              </Button>
+            </div>
+          </section>
+        </div>
+      )}
       <div className="intro">
         <div>
           <h1>{t("downloads.title")}</h1>

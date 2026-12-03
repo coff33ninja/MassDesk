@@ -3,10 +3,11 @@ use super::inventory::{
     RegistryReader, WindowsRegistryReader,
 };
 use super::mount::{resolve_img_setup, MountError, VolumeMounter, WindowsVolumeMounter};
+use super::odt::{self, OdtError};
 use crate::catalog::{CatalogSnapshot, Media};
 use crate::contracts::{
-    DownloadJob, DownloadPhase, InstallArchitecture, InstallConflict, Inventory, Operation,
-    OperationKind, ProcessOutcome, ReconciliationSummary,
+    DownloadJob, DownloadPhase, InstallArchitecture, InstallConflict, Inventory, Observation,
+    Operation, OperationKind, ProcessOutcome, ReconciliationSummary,
 };
 use crate::events::{
     unix_timestamp_secs, EventBus, EVENT_INVENTORY_CHANGED, EVENT_JOB_CHANGED,
@@ -15,6 +16,7 @@ use crate::events::{
 use crate::install::inventory::scan_system_inventory;
 use crate::storage::{cleanup_download_files, Database, DirectoryGuard, DownloadFile};
 use std::collections::{HashSet, VecDeque};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -74,6 +76,7 @@ pub trait ProcessRunner: Send + Sync {
     fn spawn_and_wait_detached(
         &self,
         exe_path: &Path,
+        args: &[OsString],
         on_spawned: Box<dyn FnOnce(u32) + Send>,
         on_exit: Box<dyn FnOnce(Result<Option<i32>, String>) + Send>,
     ) -> Result<(), String>;
@@ -83,6 +86,7 @@ pub trait ProcessRunner: Send + Sync {
 pub struct MockProcessRunner {
     exits: Mutex<VecDeque<SpawnedExit>>,
     spawned_paths: Mutex<Vec<PathBuf>>,
+    spawned_args: Mutex<Vec<Vec<OsString>>>,
 }
 
 impl MockProcessRunner {
@@ -93,12 +97,17 @@ impl MockProcessRunner {
     pub fn spawned_paths(&self) -> Vec<PathBuf> {
         self.spawned_paths.lock().unwrap().clone()
     }
+
+    pub fn spawned_args(&self) -> Vec<Vec<OsString>> {
+        self.spawned_args.lock().unwrap().clone()
+    }
 }
 
 impl ProcessRunner for MockProcessRunner {
     fn spawn_and_wait_detached(
         &self,
         exe_path: &Path,
+        args: &[OsString],
         on_spawned: Box<dyn FnOnce(u32) + Send>,
         on_exit: Box<dyn FnOnce(Result<Option<i32>, String>) + Send>,
     ) -> Result<(), String> {
@@ -106,6 +115,7 @@ impl ProcessRunner for MockProcessRunner {
             .lock()
             .unwrap()
             .push(exe_path.to_path_buf());
+        self.spawned_args.lock().unwrap().push(args.to_vec());
         let next = self
             .exits
             .lock()
@@ -131,12 +141,14 @@ impl ProcessRunner for WindowsProcessRunner {
     fn spawn_and_wait_detached(
         &self,
         exe_path: &Path,
+        args: &[OsString],
         on_spawned: Box<dyn FnOnce(u32) + Send>,
         on_exit: Box<dyn FnOnce(Result<Option<i32>, String>) + Send>,
     ) -> Result<(), String> {
         // Spawn directly without any shell or kill-on-close job object so the
         // Microsoft installer survives independently if the user closes MassDesk.
         let mut child = Command::new(exe_path)
+            .args(args)
             .spawn()
             .map_err(|error| error.to_string())?;
         let pid = child.id();
@@ -218,7 +230,12 @@ fn build_toast_xml(title: &str, body: &str, icon_uri: Option<&str>) -> String {
     let t = escape_xml(title);
     let b = escape_xml(body);
     let image = icon_uri
-        .map(|uri| format!("<image placement=\"appLogoOverride\" src=\"{}\"/>", escape_xml(uri)))
+        .map(|uri| {
+            format!(
+                "<image placement=\"appLogoOverride\" src=\"{}\"/>",
+                escape_xml(uri)
+            )
+        })
         .unwrap_or_default();
     format!(
         "<toast><visual><binding template=\"ToastGeneric\">{image}<text>{t}</text><text>{b}</text></binding></visual></toast>"
@@ -229,7 +246,8 @@ fn build_toast_script(title: &str, body: &str, icon_path: Option<&Path>) -> Stri
     let icon_uri_attr = icon_path
         .and_then(|p| url::Url::from_file_path(p).ok())
         .map(|u| u.to_string());
-    let xml_payload = escape_ps_single_quoted(&build_toast_xml(title, body, icon_uri_attr.as_deref()));
+    let xml_payload =
+        escape_ps_single_quoted(&build_toast_xml(title, body, icon_uri_attr.as_deref()));
     let icon_registry_stmt = icon_path
         .map(|p| {
             let escaped = escape_ps_single_quoted(&p.to_string_lossy());
@@ -321,11 +339,18 @@ pub enum InstallError {
     LaunchFailed(String),
     #[error("erro interno de persistência: {0}")]
     Persistence(String),
+    #[error(transparent)]
+    Odt(#[from] OdtError),
+    #[error("catálogo indisponível para validar a seleção de aplicações")]
+    CatalogUnavailable,
+    #[error("app_selection_existing_office")]
+    ExistingOfficeWithPartialSelection,
 }
 
 pub struct InstallManager {
     db: Arc<Mutex<Database>>,
     downloads_dir: PathBuf,
+    data_dir: PathBuf,
     registry: Arc<Mutex<dyn RegistryReader>>,
     mounter: Arc<dyn VolumeMounter>,
     runner: Arc<dyn ProcessRunner>,
@@ -337,11 +362,13 @@ impl InstallManager {
     pub fn new(
         db: Arc<Mutex<Database>>,
         downloads_dir: PathBuf,
+        data_dir: PathBuf,
         sink: Arc<dyn InstallSink>,
     ) -> Self {
         Self {
             db,
             downloads_dir,
+            data_dir,
             registry: Arc::new(Mutex::new(WindowsRegistryReader)),
             mounter: Arc::new(WindowsVolumeMounter),
             runner: Arc::new(WindowsProcessRunner),
@@ -358,9 +385,14 @@ impl InstallManager {
         runner: Arc<dyn ProcessRunner>,
         notifier: Arc<dyn Notifier>,
     ) -> Self {
+        let data_dir = downloads_dir
+            .parent()
+            .unwrap_or(&downloads_dir)
+            .join("Data");
         Self {
             db,
             downloads_dir,
+            data_dir,
             registry,
             mounter,
             runner,
@@ -385,6 +417,40 @@ impl InstallManager {
     pub fn check_conflict(&self, job_id: &str) -> Result<Option<InstallConflict>, InstallError> {
         let job = self.load_job(job_id)?;
         self.check_selection_conflict(&job.edition_id, job.install_architecture)
+    }
+
+    pub fn save_selected_apps(
+        &self,
+        job_id: &str,
+        selected_apps: &[String],
+    ) -> Result<DownloadJob, InstallError> {
+        let mut job = self.load_job(job_id)?;
+        if job.phase != DownloadPhase::Completed {
+            return Err(InstallError::JobNotCompleted);
+        }
+        let snapshot = self
+            .load_snapshot()?
+            .ok_or(InstallError::CatalogUnavailable)?;
+        let edition = snapshot
+            .editions
+            .get(&job.edition_id)
+            .ok_or_else(|| InstallError::Odt(OdtError::NoAvailableApps))?;
+        job.selected_apps = Some(odt::validate_selection(
+            &edition.included_apps,
+            selected_apps,
+        )?);
+        job.updated_at = unix_timestamp_secs();
+        {
+            let guard = self
+                .db
+                .lock()
+                .map_err(|_| InstallError::Persistence("database lock poisoned".to_owned()))?;
+            guard
+                .save_download_job(&job)
+                .map_err(|error| InstallError::Persistence(error.to_string()))?;
+        }
+        self.sink.emit_job(&job);
+        Ok(job)
     }
 
     pub fn check_selection_conflict(
@@ -482,31 +548,137 @@ impl InstallManager {
             return Err(InstallError::InstallerMissing);
         }
 
+        let deployment = if let Some(selected_apps) = job.selected_apps.as_deref() {
+            let snapshot = self
+                .load_snapshot()?
+                .ok_or(InstallError::CatalogUnavailable)?;
+            let edition = snapshot
+                .editions
+                .get(&job.edition_id)
+                .ok_or_else(|| InstallError::Odt(OdtError::NoAvailableApps))?;
+            let selected_apps = odt::validate_selection(&edition.included_apps, selected_apps)?;
+            if selected_apps.len() < edition.included_apps.len() {
+                let inventory = self.scan_inventory()?;
+                if inventory
+                    .products
+                    .iter()
+                    .any(|product| product.installation == Observation::Confirmed)
+                {
+                    return Err(InstallError::ExistingOfficeWithPartialSelection);
+                }
+                Some((
+                    edition.sku.clone(),
+                    edition.channel.clone(),
+                    edition.included_apps.clone(),
+                    selected_apps,
+                    odt::ensure_setup(&self.data_dir)?,
+                ))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
         let now = unix_timestamp_secs();
-        let (launch_exe, mount_image_path, mount_letter) = match job.variant.media {
-            Media::Online => (installer_path, None, None),
+        let (mut launch_exe, mount_image_path, mount_letter, source_path) = match job.variant.media
+        {
+            Media::Online => (installer_path.clone(), None, None, None),
             Media::Offline => {
                 let mount_root = self.mounter.mount_read_only(&installer_path)?;
-                let setup = match resolve_img_setup(&mount_root, job.install_architecture) {
-                    Ok(path) => path,
-                    Err(err) => {
+                let setup = if let Some(deployment) = deployment.as_ref() {
+                    if !mount_root.join("Office").join("Data").is_dir() {
                         let _ = self.mounter.dismount(&installer_path);
-                        return Err(err.into());
+                        return Err(OdtError::OfflineSourceUnavailable.into());
+                    }
+                    deployment.4.clone()
+                } else {
+                    match resolve_img_setup(&mount_root, job.install_architecture) {
+                        Ok(path) => path,
+                        Err(err) => {
+                            let _ = self.mounter.dismount(&installer_path);
+                            return Err(err.into());
+                        }
                     }
                 };
                 let img_str = installer_path.to_string_lossy().into_owned();
                 let root_str = mount_root.to_string_lossy().into_owned();
-                {
-                    let guard = self.db.lock().map_err(|_| {
-                        InstallError::Persistence("database lock poisoned".to_owned())
-                    })?;
-                    guard
-                        .save_mount_record(&job.id, &img_str, &root_str, now)
-                        .map_err(|error| InstallError::Persistence(error.to_string()))?;
-                }
-                (setup, Some(img_str), Some(root_str))
+                (setup, Some(img_str), Some(root_str), Some(mount_root))
             }
         };
+
+        let mut launch_args = Vec::new();
+        if let Some((sku, channel, included_apps, selected_apps, setup_path)) = deployment {
+            if job.variant.media == Media::Online {
+                launch_exe = setup_path;
+            }
+            let config_path = job_path.join("massdesk-office-deployment.xml");
+            let config = match odt::build_configuration(
+                &sku,
+                &channel,
+                &job.variant.locale,
+                job.install_architecture,
+                &included_apps,
+                &selected_apps,
+                source_path.as_deref(),
+            ) {
+                Ok(config) => config,
+                Err(error) => {
+                    if job.variant.media == Media::Offline {
+                        let _ = self.mounter.dismount(&installer_path);
+                        if let Ok(guard) = self.db.lock() {
+                            let _ = guard.delete_mount_record(&job.id);
+                        }
+                    }
+                    return Err(error.into());
+                }
+            };
+            if let Err(error) = std::fs::write(&config_path, config) {
+                if job.variant.media == Media::Offline {
+                    let _ = self.mounter.dismount(&installer_path);
+                    if let Ok(guard) = self.db.lock() {
+                        let _ = guard.delete_mount_record(&job.id);
+                    }
+                }
+                return Err(InstallError::Persistence(error.to_string()));
+            }
+            launch_args.push(OsString::from("/configure"));
+            launch_args.push(config_path.into_os_string());
+            let config_file = DownloadFile::new(&job.job_dir, "massdesk-office-deployment.xml")
+                .map_err(|error| InstallError::Persistence(error.to_string()))?;
+            let registration = self
+                .db
+                .lock()
+                .map_err(|_| InstallError::Persistence("database lock poisoned".to_owned()))
+                .and_then(|guard| {
+                    guard
+                        .register_download_file(&self.downloads_dir, &config_file)
+                        .map_err(|error| InstallError::Persistence(error.to_string()))
+                });
+            if let Err(error) = registration {
+                let _ = std::fs::remove_file(job_path.join("massdesk-office-deployment.xml"));
+                if job.variant.media == Media::Offline {
+                    let _ = self.mounter.dismount(&installer_path);
+                }
+                return Err(error);
+            }
+        }
+
+        if let (Some(image_path), Some(root_path)) = (&mount_image_path, &mount_letter) {
+            let mount_record = self
+                .db
+                .lock()
+                .map_err(|_| InstallError::Persistence("database lock poisoned".to_owned()))
+                .and_then(|guard| {
+                    guard
+                        .save_mount_record(&job.id, image_path, root_path, now)
+                        .map_err(|error| InstallError::Persistence(error.to_string()))
+                });
+            if let Err(error) = mount_record {
+                let _ = self.mounter.dismount(&installer_path);
+                return Err(error);
+            }
+        }
 
         let op_id = format!("inst-{now}-{}", job.id);
         let mut op = Operation {
@@ -551,6 +723,7 @@ impl InstallManager {
 
         let launch_res = self.runner.spawn_and_wait_detached(
             &launch_exe,
+            &launch_args,
             Box::new(move |_pid| {
                 if let Ok(guard) = db_spawn.lock() {
                     if let Ok(Some(mut current)) = guard.get_operation(&op_id_spawn) {
@@ -800,11 +973,14 @@ fn reconcile_installed_job(
     let Ok(owned) = DownloadFile::new(&job.job_dir, &job.file_name) else {
         return;
     };
-    let part_owned =
-        DownloadFile::new(&job.job_dir, &format!("{}.part", job.file_name)).ok();
+    let part_owned = DownloadFile::new(&job.job_dir, &format!("{}.part", job.file_name)).ok();
+    let config_owned = DownloadFile::new(&job.job_dir, "massdesk-office-deployment.xml").ok();
     let mut files = vec![owned.clone()];
     if let Some(p) = &part_owned {
         files.push(p.clone());
+    }
+    if let Some(config) = &config_owned {
+        files.push(config.clone());
     }
 
     let file_exists = downloads_dir
@@ -820,6 +996,9 @@ fn reconcile_installed_job(
             let _ = guard.remove_download_file(downloads_dir, &owned);
             if let Some(p) = &part_owned {
                 let _ = guard.remove_download_file(downloads_dir, p);
+            }
+            if let Some(config) = &config_owned {
+                let _ = guard.remove_download_file(downloads_dir, config);
             }
         }
         job.phase = DownloadPhase::Cancelled;
@@ -948,9 +1127,7 @@ fn reconcile_with_parts(
         .and_then(|g| g.load_download_jobs().ok())
         .unwrap_or_default()
         .into_iter()
-        .filter(|job| {
-            job.phase == DownloadPhase::Completed && !active_op_jobs.contains(&job.id)
-        })
+        .filter(|job| job.phase == DownloadPhase::Completed && !active_op_jobs.contains(&job.id))
         .collect();
 
     for job in completed_jobs {
@@ -1006,7 +1183,9 @@ mod tests {
             "O'Brien \"ok\"",
             Some("file:///C:/Users/Test/toast-icon.png"),
         );
-        assert!(with_icon.contains("<image placement=\"appLogoOverride\" src=\"file:///C:/Users/Test/toast-icon.png\"/>"));
+        assert!(with_icon.contains(
+            "<image placement=\"appLogoOverride\" src=\"file:///C:/Users/Test/toast-icon.png\"/>"
+        ));
         assert!(with_icon.contains("<text>Ativação &amp; &lt;Teste&gt;</text>"));
         assert!(with_icon.contains("<text>O&apos;Brien &quot;ok&quot;</text>"));
 

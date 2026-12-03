@@ -80,7 +80,7 @@ fn test_catalog() -> CatalogSnapshot {
             id: "office-2024-proplus".into(),
             product_id: "office-2024".into(),
             sku: "ProPlus2024Retail".into(),
-            channel: "Current".into(),
+            channel: "retail".into(),
             included_apps: vec!["Word".into(), "Excel".into(), "PowerPoint".into()],
             locales: BTreeSet::from(["pt-pt".into()]),
         },
@@ -91,7 +91,7 @@ fn test_catalog() -> CatalogSnapshot {
             id: "word-2024-retail".into(),
             product_id: "word-2024".into(),
             sku: "Word2024Retail".into(),
-            channel: "Current".into(),
+            channel: "retail".into(),
             included_apps: vec!["Word".into()],
             locales: BTreeSet::from(["pt-pt".into()]),
         },
@@ -102,7 +102,7 @@ fn test_catalog() -> CatalogSnapshot {
             id: "visio-2024-pro".into(),
             product_id: "visio-2024".into(),
             sku: "VisioPro2024Retail".into(),
-            channel: "Current".into(),
+            channel: "retail".into(),
             included_apps: vec!["Visio".into()],
             locales: BTreeSet::from(["pt-pt".into()]),
         },
@@ -171,6 +171,7 @@ fn completed_job(
         catalog_revision: snapshot.source.clone(),
         job_dir: job_dir.clone(),
         file_name: file_name.into(),
+        selected_apps: None,
         phase: DownloadPhase::Completed,
         downloaded_bytes: 14,
         total_bytes: Some(14),
@@ -361,6 +362,115 @@ fn img_layout_resolution_supports_variable_drive_letter_and_rejects_unknown_layo
         resolve_img_setup(&bad_root, InstallArchitecture::X64),
         Err(MountError::UnsupportedLayout(_))
     ));
+}
+
+#[test]
+fn selected_apps_are_persisted_and_offline_install_uses_odt_with_catalog_edition_data() {
+    let temp = TempDirGuard::new("selected-apps");
+    let paths = resolve_app_paths(Some(&temp.path), None).unwrap();
+    fs::create_dir_all(&paths.data_dir).unwrap();
+    fs::create_dir_all(&paths.downloads_dir).unwrap();
+    let mut db = Database::open(&paths.data_dir.join("massdesk.sqlite3")).unwrap();
+    let snapshot = test_catalog();
+    db.save_refresh(RefreshUpdate::Accepted(snapshot.clone()), 100)
+        .unwrap();
+    let db = Arc::new(Mutex::new(db));
+    let job = completed_job(
+        &db,
+        &paths.downloads_dir,
+        &snapshot,
+        "selected",
+        "v-img",
+        InstallArchitecture::X64,
+        "ProPlus2024Retail.img",
+    );
+
+    let mounted = temp.path.join("Mounted Office Image");
+    fs::create_dir_all(mounted.join("Office\\Data")).unwrap();
+    let odt_setup = paths.data_dir.join("tools\\odt\\setup.exe");
+    fs::create_dir_all(odt_setup.parent().unwrap()).unwrap();
+    fs::write(&odt_setup, b"MZcached ODT setup").unwrap();
+
+    let registry = Arc::new(Mutex::new(MockRegistryReader::default()));
+    let mounter = Arc::new(MockVolumeMounter::new(mounted.clone()));
+    let runner = Arc::new(MockProcessRunner::default());
+    let manager = InstallManager::with_adapters(
+        Arc::clone(&db),
+        paths.downloads_dir.clone(),
+        registry,
+        mounter,
+        runner.clone(),
+        Arc::new(MockNotifier::default()),
+    );
+
+    let saved = manager
+        .save_selected_apps(&job.id, &["Word".to_owned()])
+        .unwrap();
+    assert_eq!(saved.selected_apps, Some(vec!["Word".to_owned()]));
+    assert_eq!(
+        db.lock()
+            .unwrap()
+            .get_download_job(&job.id)
+            .unwrap()
+            .unwrap()
+            .selected_apps,
+        saved.selected_apps
+    );
+
+    manager.install(&job.id, true).unwrap();
+    assert_eq!(runner.spawned_paths(), vec![odt_setup]);
+    let args = runner.spawned_args();
+    assert_eq!(args[0][0].to_string_lossy(), "/configure");
+    let config_path = PathBuf::from(args[0][1].clone());
+    let config = fs::read_to_string(config_path).unwrap();
+    assert!(config.contains(r#"<Product ID="ProPlus2024Retail">"#));
+    assert!(config.contains(&format!(r#"SourcePath="{}""#, mounted.display())));
+    assert!(config.contains(r#"<ExcludeApp ID="Excel" />"#));
+    assert!(config.contains(r#"<ExcludeApp ID="PowerPoint" />"#));
+}
+
+#[test]
+fn partial_install_does_not_run_odt_when_office_is_already_installed() {
+    let temp = TempDirGuard::new("selected-apps-existing-office");
+    let paths = resolve_app_paths(Some(&temp.path), None).unwrap();
+    fs::create_dir_all(&paths.data_dir).unwrap();
+    fs::create_dir_all(&paths.downloads_dir).unwrap();
+    let mut db = Database::open(&paths.data_dir.join("massdesk.sqlite3")).unwrap();
+    let snapshot = test_catalog();
+    db.save_refresh(RefreshUpdate::Accepted(snapshot.clone()), 100)
+        .unwrap();
+    let db = Arc::new(Mutex::new(db));
+    let job = completed_job(
+        &db,
+        &paths.downloads_dir,
+        &snapshot,
+        "existing-office",
+        "v-exe",
+        InstallArchitecture::X64,
+        "OfficeSetup.exe",
+    );
+
+    let mut registry = MockRegistryReader::default();
+    registry.set_c2r("ProductReleaseIds", "ProPlus2024Retail");
+    registry.set_c2r("Platform", "x64");
+    let runner = Arc::new(MockProcessRunner::default());
+    let manager = InstallManager::with_adapters(
+        Arc::clone(&db),
+        paths.downloads_dir.clone(),
+        Arc::new(Mutex::new(registry)),
+        Arc::new(MockVolumeMounter::default()),
+        runner.clone(),
+        Arc::new(MockNotifier::default()),
+    );
+    manager
+        .save_selected_apps(&job.id, &["Word".to_owned()])
+        .unwrap();
+
+    assert!(matches!(
+        manager.install(&job.id, true),
+        Err(InstallError::ExistingOfficeWithPartialSelection)
+    ));
+    assert!(runner.spawned_paths().is_empty());
 }
 
 #[test]

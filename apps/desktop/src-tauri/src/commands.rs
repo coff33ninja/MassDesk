@@ -52,6 +52,7 @@ impl AppState {
         let install = Arc::new(InstallManager::new(
             Arc::clone(&db),
             paths.downloads_dir.clone(),
+            paths.data_dir.clone(),
             install_sink,
         ));
         let upstream = Arc::new(UpstreamManager::new(
@@ -203,6 +204,18 @@ pub fn check_install_conflict(
     state
         .install
         .check_conflict(&job_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn save_download_selection(
+    state: State<'_, AppState>,
+    job_id: String,
+    selected_apps: Vec<String>,
+) -> Result<DownloadJob, String> {
+    state
+        .install
+        .save_selected_apps(&job_id, &selected_apps)
         .map_err(|error| error.to_string())
 }
 
@@ -637,7 +650,10 @@ mod tests {
         }
     }
 
-    fn sample_diag(windows_license: Observation, office_license: Observation) -> DiagnosticObservation {
+    fn sample_diag(
+        windows_license: Observation,
+        office_license: Observation,
+    ) -> DiagnosticObservation {
         DiagnosticObservation {
             id: "diag-1".to_owned(),
             artifact_id: "mas-aio".to_owned(),
@@ -660,20 +676,35 @@ mod tests {
     #[test]
     fn activation_succeeded_requires_clean_exit_and_confirmed_target_license() {
         let ok_office = ActivationRunResult {
-            operation: sample_operation(OperationKind::OfficeOhook, ProcessOutcome::Exited, Some(0), None),
+            operation: sample_operation(
+                OperationKind::OfficeOhook,
+                ProcessOutcome::Exited,
+                Some(0),
+                None,
+            ),
             diagnosis: Some(sample_diag(Observation::Absent, Observation::Confirmed)),
         };
         assert!(activation_succeeded(ActivationTarget::Office, &ok_office));
         assert!(!activation_succeeded(ActivationTarget::Windows, &ok_office));
 
         let ok_windows = ActivationRunResult {
-            operation: sample_operation(OperationKind::WindowsHwid, ProcessOutcome::Exited, Some(0), None),
+            operation: sample_operation(
+                OperationKind::WindowsHwid,
+                ProcessOutcome::Exited,
+                Some(0),
+                None,
+            ),
             diagnosis: Some(sample_diag(Observation::Confirmed, Observation::Absent)),
         };
         assert!(activation_succeeded(ActivationTarget::Windows, &ok_windows));
 
         let non_zero = ActivationRunResult {
-            operation: sample_operation(OperationKind::WindowsHwid, ProcessOutcome::Exited, Some(1), None),
+            operation: sample_operation(
+                OperationKind::WindowsHwid,
+                ProcessOutcome::Exited,
+                Some(1),
+                None,
+            ),
             diagnosis: Some(sample_diag(Observation::Confirmed, Observation::Absent)),
         };
         assert!(!activation_succeeded(ActivationTarget::Windows, &non_zero));
@@ -690,7 +721,12 @@ mod tests {
         assert!(!activation_succeeded(ActivationTarget::Office, &with_error));
 
         let cancelled = ActivationRunResult {
-            operation: sample_operation(OperationKind::WindowsHwid, ProcessOutcome::Cancelled, None, None),
+            operation: sample_operation(
+                OperationKind::WindowsHwid,
+                ProcessOutcome::Cancelled,
+                None,
+                None,
+            ),
             diagnosis: None,
         };
         assert!(!activation_succeeded(ActivationTarget::Windows, &cancelled));

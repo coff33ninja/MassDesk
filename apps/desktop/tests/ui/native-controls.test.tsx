@@ -16,7 +16,7 @@ describe("Desktop controls", () => {
     expect(client.startDownload).toHaveBeenCalledWith("v-online-pt-x64", "x64")
   })
 
-  it("opens Downloads when starting installation and keeps installation errors visible", async () => {
+  it("shows app selection before installation and keeps installation errors visible", async () => {
     const user = userEvent.setup()
     const job = await createMockClient().startDownload("v-online-pt-x64", "x64")
     const client = createMockClient({
@@ -26,6 +26,8 @@ describe("Desktop controls", () => {
     render(<AppRoot client={client} initialRoute="/product/office-2024" />)
     await user.click(await screen.findByRole("button", { name: "Instalar", exact: true }, { timeout: 5000 }))
     expect(await screen.findByRole("heading", { name: "Transferências", exact: true })).toBeInTheDocument()
+    expect(await screen.findByRole("heading", { name: "Escolher aplicações do Office" })).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Continuar para instalar" }))
     expect(client.installJob).toHaveBeenCalledWith(job.id, false)
     expect(await screen.findByRole("alert")).toHaveTextContent("Falha ao iniciar a instalação")
   })

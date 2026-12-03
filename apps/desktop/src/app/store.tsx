@@ -44,6 +44,7 @@ type AppStoreValue = {
   settingsError: string | null
   refreshCatalogNow: () => Promise<void>
   startDownloadJob: (variantId: string, arch: InstallArchitecture) => Promise<void>
+  saveDownloadSelectionJob: (jobId: string, selectedApps: string[]) => Promise<DownloadJob | null>
   pauseDownloadJob: (jobId: string) => Promise<void>
   resumeDownloadJob: (jobId: string) => Promise<void>
   restartDownloadJob: (jobId: string) => Promise<void>
@@ -68,6 +69,26 @@ function errMsg(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
+function localizedInstallError(message: string, t: (key: string, values?: Record<string, string | number>) => string): string {
+  if (message === "app_selection_empty") return t("downloads.selectionEmpty")
+  if (message === "app_selection_unavailable") return t("downloads.selectionUnavailable")
+  if (message === "app_selection_invalid") return t("downloads.selectionInvalid")
+  if (message.startsWith("app_selection_unsupported:")) {
+    return t("downloads.selectionUnsupported", {
+      app: message.slice("app_selection_unsupported:".length),
+    })
+  }
+  if (message.startsWith("app_selection_unsupported_edition:")) {
+    return t("downloads.selectionUnsupportedEdition", {
+      edition: message.slice("app_selection_unsupported_edition:".length),
+    })
+  }
+  if (message === "app_selection_existing_office") return t("downloads.selectionExistingOffice")
+  if (message === "odt_offline_source_unavailable") return t("downloads.odtOfflineSourceUnavailable")
+  if (message.startsWith("odt_unavailable:")) return t("downloads.odtUnavailable")
+  return message
+}
+
 export function AppStoreProvider({
   client = defaultClient,
   children,
@@ -75,7 +96,7 @@ export function AppStoreProvider({
   client?: NativeClient
   children: ReactNode
 }) {
-  const { setLanguage } = useI18n()
+  const { setLanguage, t } = useI18n()
   const [loading, setLoading] = useState(true)
   const [catalogView, setCatalogView] = useState<CatalogView | null>(null)
   const [jobs, setJobs] = useState<DownloadJob[]>([])
@@ -219,6 +240,23 @@ export function AppStoreProvider({
     [],
   )
 
+  const saveDownloadSelectionJob = useCallback(
+    async (jobId: string, selectedApps: string[]) => {
+      setDownloadsError(null)
+      try {
+        const updated = await clientRef.current.saveDownloadSelection(jobId, selectedApps)
+        setJobs((prev) => prev.map((job) => (job.id === jobId ? updated : job)))
+        return updated
+      } catch (err) {
+        const msg = localizedInstallError(errMsg(err), t)
+        setDownloadsError(msg)
+        toast.error(msg)
+        return null
+      }
+    },
+    [t],
+  )
+
   const pauseDownloadJob = useCallback(async (jobId: string) => {
     setDownloadsError(null)
     try {
@@ -286,13 +324,13 @@ export function AppStoreProvider({
         setOperations((prev) => [op, ...prev.filter((o) => o.id !== op.id)])
         return op
       } catch (err) {
-        const msg = errMsg(err)
+        const msg = localizedInstallError(errMsg(err), t)
         setDownloadsError(msg)
         toast.error(msg)
         return null
       }
     },
-    [],
+    [t],
   )
 
   const runDiagnostics = useCallback(async () => {
@@ -454,6 +492,7 @@ export function AppStoreProvider({
         settingsError,
         refreshCatalogNow,
         startDownloadJob,
+        saveDownloadSelectionJob,
         pauseDownloadJob,
         resumeDownloadJob,
         restartDownloadJob,

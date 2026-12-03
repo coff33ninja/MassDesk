@@ -44,6 +44,7 @@ import { resolveProductSelection } from "./product-selection"
 type ProductNavigationState = {
   catalogPath?: string
   focusVersion?: boolean
+  installJobId?: string
   selection?: { locale: string; architecture: InstallArchitecture; media: Media }
 }
 
@@ -108,7 +109,6 @@ export default function ProductPage() {
     resumeDownloadJob,
     restartDownloadJob,
     checkSelectionConflict,
-    installDownloadJob,
     runOfficeActivation,
     openAppsSettings,
   } = useAppStore()
@@ -307,10 +307,13 @@ export default function ProductPage() {
     }
     if (!activeVariant) return
 
-    navigate("/downloads")
     if (matchingJob?.phase === "completed") {
-      await installDownloadJob(matchingJob.id, false)
-    } else if (matchingJob?.phase === "paused") {
+      navigate("/downloads", { state: { installJobId: matchingJob.id } satisfies ProductNavigationState })
+      return
+    }
+
+    navigate("/downloads")
+    if (matchingJob?.phase === "paused") {
       await resumeDownloadJob(matchingJob.id)
     } else if (matchingJob?.phase === "restartRequired") {
       await restartDownloadJob(matchingJob.id)

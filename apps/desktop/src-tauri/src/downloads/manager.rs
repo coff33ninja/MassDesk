@@ -212,6 +212,7 @@ impl DownloadManager {
             catalog_revision: snapshot_source,
             job_dir,
             file_name,
+            selected_apps: None,
             phase: DownloadPhase::Queued,
             downloaded_bytes: 0,
             total_bytes: None,

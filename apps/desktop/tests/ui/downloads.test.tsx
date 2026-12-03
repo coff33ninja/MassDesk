@@ -2,10 +2,73 @@ import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 import { AppRoot } from "@/App"
-import { createMockClient } from "./mock-client"
-import type { Change, DownloadJob } from "@/lib/contracts"
+import { createMockClient, makeCatalogView } from "./mock-client"
+import type { Change, DownloadJob, Operation } from "@/lib/contracts"
 
 describe("Downloads page contracts", () => {
+  it("uses the selected edition's catalog apps and saves the subset before installation", async () => {
+    const user = userEvent.setup()
+    const view = makeCatalogView()
+    view.snapshot!.products["office-2021"] = {
+      id: "office-2021",
+      family: "Office",
+      generation: "2021",
+    }
+    view.snapshot!.editions["office-2021-proplus"] = {
+      id: "office-2021-proplus",
+      product_id: "office-2021",
+      sku: "ProPlus2021Retail",
+      channel: "retail",
+      included_apps: ["Word", "Excel"],
+      locales: ["en-us"],
+    }
+    const base = await createMockClient().startDownload("v-online-en-x64", "x64")
+    const job = {
+      ...base,
+      productId: "office-2021",
+      editionId: "office-2021-proplus",
+      phase: "completed" as const,
+      selectedApps: null,
+    }
+    const operation: Operation = {
+      id: "install-1",
+      kind: "install",
+      jobId: job.id,
+      editionId: job.editionId,
+      installArchitecture: job.installArchitecture,
+      processOutcome: "pending",
+      exitCode: null,
+      installationConfirmed: false,
+      awaitingInventory: true,
+      mountImagePath: null,
+      mountLetter: null,
+      error: null,
+      startedAt: 100,
+      completedAt: null,
+    }
+    const client = createMockClient({
+      getCatalog: vi.fn(async () => view),
+      listDownloads: vi.fn(async () => [job]),
+      installJob: vi.fn(async () => operation),
+    })
+
+    render(<AppRoot client={client} initialRoute="/downloads" />)
+    await user.click(await screen.findByRole("button", { name: "Instalar", exact: true }))
+
+    expect(await screen.findByText(/ProPlus2021Retail/)).toBeInTheDocument()
+    expect(screen.getAllByRole("checkbox")).toHaveLength(2)
+    expect(screen.getByRole("checkbox", { name: "Word" })).toBeChecked()
+    expect(screen.getByRole("checkbox", { name: "Excel" })).toBeChecked()
+
+    await user.click(screen.getByRole("checkbox", { name: "Excel" }))
+    await user.click(screen.getByRole("button", { name: "Continuar para instalar" }))
+
+    await waitFor(() => {
+      expect(client.saveDownloadSelection).toHaveBeenCalledWith(job.id, ["Word"])
+    })
+    expect(client.installJob).toHaveBeenCalledWith(job.id, false)
+  })
+
   it("shows known progress percentage vs unknown total bytes and persists errors after failed start", async () => {
     const user = userEvent.setup()
     let emitJob: ((c: Change<DownloadJob>) => void) | undefined
@@ -31,6 +94,7 @@ describe("Downloads page contracts", () => {
       },
       jobDir: "job-dl-known",
       fileName: "OfficeSetup.exe",
+      selectedApps: null,
       phase: "downloading",
       downloadedBytes: 524_288,
       totalBytes: 1_048_576,

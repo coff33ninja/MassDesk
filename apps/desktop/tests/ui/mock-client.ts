@@ -109,6 +109,7 @@ export function createMockClient(overrides: Partial<NativeClient> = {}): NativeC
           variant.media === "offline"
             ? `${edition.sku}.img`
             : "OfficeSetup.exe",
+        selectedApps: null,
         phase: "downloading",
         downloadedBytes: 0,
         totalBytes: 1000,
@@ -119,6 +120,12 @@ export function createMockClient(overrides: Partial<NativeClient> = {}): NativeC
         createdAt: 100,
         updatedAt: 100,
       }
+    }),
+    saveDownloadSelection: vi.fn(async (jobId, selectedApps) => {
+      const jobs = overrides.listDownloads ? await overrides.listDownloads() : []
+      const job = jobs.find((entry) => entry.id === jobId)
+      if (!job) throw new Error("Download job not found")
+      return { ...job, selectedApps }
     }),
     pauseDownload: vi.fn(),
     resumeDownload: vi.fn(),

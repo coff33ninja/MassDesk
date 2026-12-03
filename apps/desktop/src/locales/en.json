@@ -133,7 +133,22 @@
     "phaseRestartRequired": "Restart required",
     "phaseCompleted": "Ready to install",
     "phaseCancelled": "Cancelled",
-    "phaseFailed": "Failed"
+    "phaseFailed": "Failed",
+    "selectionTitle": "Choose Office applications",
+    "selectionDescription": "Select the applications to install for {edition}. All applications are selected by default.",
+    "selectAll": "Select all",
+    "deselectAll": "Deselect all",
+    "selectionSaving": "Saving selection…",
+    "selectionContinue": "Continue to install",
+    "selectionCancel": "Cancel",
+    "selectionEmpty": "Select at least one application to continue.",
+    "selectionUnavailable": "The catalog's application list for this edition is unavailable.",
+    "selectionInvalid": "The selected applications don't match this edition. Refresh the catalog and try again.",
+    "selectionUnsupported": "This installer can't exclude {app}; select all applications to continue.",
+    "selectionUnsupportedEdition": "Partial selection isn't supported for {edition}. Select all applications to continue.",
+    "selectionExistingOffice": "Partial selection is disabled while Office is already installed, to avoid changing that installation. Select all applications to continue with the standard installer.",
+    "odtOfflineSourceUnavailable": "This offline image doesn't contain the files needed for a partial installation. Connect to Microsoft or select all applications to use the standard image installer.",
+    "odtUnavailable": "Microsoft's Office Deployment Tool couldn't be prepared. Connect to Microsoft and retry, or select all applications to use the standard installer."
   },
   "activation": {
     "title": "Activation",
